@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+from opensalestax.data.zip_county import ZIP_COUNTY
 from opensalestax.states import get_state_module
 from opensalestax.states.new_york import NEW_YORK, NewYork
 from opensalestax.states.ny_data import (
@@ -37,6 +38,9 @@ from opensalestax.states.ny_data import (
     NY_MCTD_DISTRICT_NAME,
     NY_MCTD_RATE,
     NY_STATE_RATE_PCT,
+    NYC_BOROUGH_COUNTIES,
+    NYC_CITY_NAME,
+    NYC_USPS_ONLY_ZIPS,
 )
 from opensalestax.states.protocol import StateModule
 
@@ -296,3 +300,131 @@ def test_new_york_every_city_has_at_least_one_zip() -> None:
         assert (
             county in NY_COUNTY_RATE_PCT
         ), f"{city} references {county} which is missing from NY_COUNTY_RATE_PCT"
+
+
+# ---------------------------------------------------------------------------
+# NYC coverage (2026-12 fix). Before this, NYC's 4.5% city tax was bound
+# only to a hand list of ZIPs, so e.g. 11424 (Kew Gardens, Queens) returned
+# state + MCTD = 4.375%, and every NYC ZIP reported "New York County".
+# ---------------------------------------------------------------------------
+
+_BOROUGH_FIPS = {
+    "005": "Bronx County",
+    "047": "Kings County",
+    "061": "New York County",
+    "081": "Queens County",
+    "085": "Richmond County",
+}
+
+
+def _stacks() -> dict[str, list[tuple[str, str]]]:
+    stacks: dict[str, list[tuple[str, str]]] = {}
+    for b in NEW_YORK.parse_boundaries(None, "test"):
+        stacks.setdefault(b.zip5, []).append((b.authority_type, b.authority_name))
+    return stacks
+
+
+def _combined_rate(stack: list[tuple[str, str]]) -> Decimal:
+    rates = {r.authority_name: r.rate_pct for r in NEW_YORK.parse_rates(None, "test")}
+    return sum((rates[name] for _type, name in stack), Decimal("0"))
+
+
+def _county_of(stack: list[tuple[str, str]]) -> str:
+    counties = [name for typ, name in stack if typ == "county"]
+    assert len(counties) == 1, stack
+    return counties[0]
+
+
+@pytest.mark.parametrize(
+    "zip5,county",
+    [
+        ("11424", "Queens County"),  # Kew Gardens -- was 4.375%, the reported bug
+        ("11375", "Queens County"),  # Forest Hills -- was labelled New York County
+        ("10001", "New York County"),  # Manhattan
+        ("10451", "Bronx County"),
+        ("11201", "Kings County"),  # Brooklyn
+        ("10301", "Richmond County"),  # Staten Island
+        ("11430", "Queens County"),  # JFK airport -- was missing
+        ("10199", "New York County"),  # was missing
+        ("10008", "New York County"),  # PO box, not in Census ZCTA
+        ("11202", "Kings County"),  # PO box, not in Census ZCTA
+        ("10313", "Richmond County"),  # PO box, not in Census ZCTA
+    ],
+)
+def test_nyc_zip_binds_borough_county_and_city_at_8_875(zip5: str, county: str) -> None:
+    stack = _stacks()[zip5]
+    assert sorted(name for _t, name in stack) == sorted(
+        ["New York", county, NY_MCTD_DISTRICT_NAME, NYC_CITY_NAME]
+    )
+    assert _combined_rate(stack) == Decimal("8.875")
+
+
+def test_every_nyc_zip_is_8_875_with_its_census_borough() -> None:
+    """Every ZIP Census places wholly in one borough, and every USPS-only
+    NYC ZIP, binds to exactly state + that borough + MCTD + NYC = 8.875%."""
+    stacks = _stacks()
+    expected: dict[str, str] = dict(NYC_USPS_ONLY_ZIPS)
+    for zip5, pairs in ZIP_COUNTY.items():
+        if pairs and all(s == "NY" and f in _BOROUGH_FIPS for s, f in pairs):
+            boroughs = {_BOROUGH_FIPS[f] for _s, f in pairs}
+            if len(boroughs) == 1:
+                expected[zip5] = boroughs.pop()
+            else:  # inside NYC but straddles two boroughs; any borough is fine
+                expected[zip5] = ""
+    assert len(expected) > 300
+    for zip5, borough in expected.items():
+        stack = stacks[zip5]
+        county = _county_of(stack)
+        assert county in NYC_BOROUGH_COUNTIES, (zip5, stack)
+        if borough:
+            assert county == borough, (zip5, county, borough)
+        assert ("city", NYC_CITY_NAME) in stack, zip5
+        assert ("district", NY_MCTD_DISTRICT_NAME) in stack, zip5
+        assert _combined_rate(stack) == Decimal("8.875"), (zip5, stack)
+
+
+def test_nyc_city_only_where_county_is_a_borough() -> None:
+    """The NYC city tax never lands outside the five boroughs, and every
+    borough-county ZIP carries it."""
+    for zip5, stack in _stacks().items():
+        in_borough = _county_of(stack) in NYC_BOROUGH_COUNTIES
+        assert (("city", NYC_CITY_NAME) in stack) is in_borough, (zip5, stack)
+
+
+@pytest.mark.parametrize(
+    "zip5,county,rate",
+    [
+        ("11040", "Nassau County", Decimal("8.625")),  # New Hyde Park, Nassau-majority
+        ("11001", "Nassau County", Decimal("8.625")),  # Floral Park, Nassau-majority
+        ("10803", "Westchester County", Decimal("8.375")),  # Pelham, Westchester-majority
+        ("10550", "Westchester County", Decimal("8.375")),  # Mount Vernon
+        ("10704", "Westchester County", Decimal("8.875")),  # Yonkers (0.5% city, not NYC)
+    ],
+)
+def test_border_zips_outside_nyc_do_not_get_nyc_tax(zip5: str, county: str, rate: Decimal) -> None:
+    stack = _stacks()[zip5]
+    assert _county_of(stack) == county
+    assert ("city", NYC_CITY_NAME) not in stack
+    assert _combined_rate(stack) == rate
+
+
+def test_nyc_hand_list_is_covered() -> None:
+    """The hand-verified NYC sample in NY_CITIES stays bound to NYC."""
+    stacks = _stacks()
+    for zip5 in NY_CITIES[NYC_CITY_NAME][2]:
+        assert ("city", NYC_CITY_NAME) in stacks[zip5], zip5
+
+
+def test_nyc_usps_only_zips_are_disjoint_from_census_and_in_boroughs() -> None:
+    for zip5, borough in NYC_USPS_ONLY_ZIPS.items():
+        assert zip5 not in ZIP_COUNTY, f"{zip5} is in Census; drop it from the supplement"
+        assert borough in NYC_BOROUGH_COUNTIES, (zip5, borough)
+        assert len(zip5) == 5 and zip5.isdigit()
+    # Floral Park PO boxes sit in Nassau; deliberately left out.
+    assert "11002" not in NYC_USPS_ONLY_ZIPS
+
+
+def test_nyc_boroughs_are_mctd_counties_with_zero_county_rate() -> None:
+    assert NYC_BOROUGH_COUNTIES <= NY_MCTD_COUNTIES
+    for county in NYC_BOROUGH_COUNTIES:
+        assert NY_COUNTY_RATE_PCT[county] == Decimal("0.000")

@@ -21,10 +21,10 @@ ZIP to its county (and the MCTD 0.375% district surcharge in the
 v0.28. Effect: any upstate NY ZIP outside the top-30 city seed
 now resolves to state + county (+ MCTD where applicable) instead
 of falling back to state-only at 4.0%. New York City is shipped
-as ONE city entry "New York City" with parent county "New York
-County" (Manhattan); the ZIP list covers all five boroughs
-(Manhattan, Bronx, Brooklyn, Queens, Staten Island), all of which
-share the 8.875% combined rate. See
+as ONE city authority "New York City" bound to every ZIP in the five
+borough counties (Manhattan, Bronx, Brooklyn, Queens, Staten
+Island), each ZIP keeping its real borough county; all share the
+8.875% combined rate. See
 :mod:`opensalestax.states.ny_data` for the per-city rates and
 ZIP coverage.
 
@@ -70,6 +70,9 @@ from opensalestax.states.ny_data import (
     NY_MCTD_RATE,
     NY_STATE_EFFECTIVE_FROM,
     NY_STATE_RATE_PCT,
+    NYC_BOROUGH_COUNTIES,
+    NYC_CITY_NAME,
+    NYC_USPS_ONLY_ZIPS,
 )
 from opensalestax.states.protocol import (
     BoundaryRow,
@@ -208,7 +211,7 @@ class NewYork:
     ) -> Iterable[BoundaryRow]:
         """Yield (state, county, MCTD?, city) boundary rows for every NY ZIP.
 
-        Two passes:
+        Three passes:
 
         1. Iterate :data:`opensalestax.data.zip_county.ZIP_COUNTY` and
            emit state + county + (optional) MCTD bindings for every
@@ -218,9 +221,15 @@ class NewYork:
            county portion (and MCTD surcharge in the 12 MCTD counties)
            instead of falling back to state-only at 4.0%.
 
-        2. Fall back to :data:`NY_CITIES` for any city ZIP missed by
-           the Census pass and emit the city BoundaryRow on top of
-           the stack so the city's tax (NYC 4.5%, Yonkers 0.5%, etc.)
+           Every ZIP whose chosen county is an NYC borough also gets
+           the "New York City" city row (4.5%).
+
+        2. Bind :data:`NYC_USPS_ONLY_ZIPS` (NYC PO-box / unique ZIPs
+           absent from Census) to their borough county + NYC.
+
+        3. Fall back to :data:`NY_CITIES` (other than NYC) for any city
+           ZIP missed by the Census pass and emit the city BoundaryRow
+           on top of the stack so the city's tax (Yonkers 0.5%, etc.)
            is layered correctly.
 
         Per the FL/AZ/CA pattern, emit at most ONE county per ZIP per
@@ -232,12 +241,53 @@ class NewYork:
         del source_file, version_label
         # Build city-anchor county map for cross-county-line ZIPs.
         # When a ZIP is in NY_CITIES, the city's declared county wins.
+        # NYC is excluded: its single "New York County" parent is only
+        # a label, and anchoring to it would bind Queens / Brooklyn /
+        # Bronx / Staten Island ZIPs to Manhattan's county. NYC ZIPs
+        # take their real borough county from Census instead.
         city_county_for_zip: dict[str, str] = {}
-        for _cn, (cc, _rate, czs) in NY_CITIES.items():
+        for cn, (cc, _rate, czs) in NY_CITIES.items():
+            if cn == NYC_CITY_NAME:
+                continue
             for cz in czs:
                 city_county_for_zip[cz] = cc
 
-        # Pass 1: state + county (+ MCTD) for every NY ZIP per Census ZCTA.
+        def _county_stack(zip5: str, county: str) -> Iterable[BoundaryRow]:
+            yield BoundaryRow(
+                authority_name=self.state_name,
+                authority_type="state",
+                zip5=zip5,
+                zip4_low=None,
+                zip4_high=None,
+            )
+            yield BoundaryRow(
+                authority_name=county,
+                authority_type="county",
+                zip5=zip5,
+                zip4_low=None,
+                zip4_high=None,
+            )
+            if county in NY_MCTD_COUNTIES:
+                yield BoundaryRow(
+                    authority_name=NY_MCTD_DISTRICT_NAME,
+                    authority_type="district",
+                    zip5=zip5,
+                    zip4_low=None,
+                    zip4_high=None,
+                )
+
+        def _city_row(zip5: str, city_name: str) -> BoundaryRow:
+            return BoundaryRow(
+                authority_name=city_name,
+                authority_type="city",
+                zip5=zip5,
+                zip4_low=None,
+                zip4_high=None,
+            )
+
+        # Pass 1: state + county (+ MCTD) for every NY ZIP per Census
+        # ZCTA. A ZIP whose chosen county is an NYC borough is inside
+        # New York City, so it also gets the NYC city row (4.5%).
         emitted_zips: set[str] = set()
         for zip5, pairs in ZIP_COUNTY.items():
             chosen_county = choose_county_name(
@@ -249,68 +299,32 @@ class NewYork:
             )
             if chosen_county is None:
                 continue
-            yield BoundaryRow(
-                authority_name=self.state_name,
-                authority_type="state",
-                zip5=zip5,
-                zip4_low=None,
-                zip4_high=None,
-            )
-            yield BoundaryRow(
-                authority_name=chosen_county,
-                authority_type="county",
-                zip5=zip5,
-                zip4_low=None,
-                zip4_high=None,
-            )
-            if chosen_county in NY_MCTD_COUNTIES:
-                yield BoundaryRow(
-                    authority_name=NY_MCTD_DISTRICT_NAME,
-                    authority_type="district",
-                    zip5=zip5,
-                    zip4_low=None,
-                    zip4_high=None,
-                )
+            yield from _county_stack(zip5, chosen_county)
+            if chosen_county in NYC_BOROUGH_COUNTIES:
+                yield _city_row(zip5, NYC_CITY_NAME)
             emitted_zips.add(zip5)
 
-        # Pass 2: city BoundaryRows for NY_CITIES. Also emit state +
-        # county (+ MCTD) for any city ZIP missed by the Census pass
-        # (USPS-only / PO-box-only ZIPs not in ZCTA) so we never
-        # regress city coverage.
+        # Pass 2: NYC ZIPs Census does not track (PO-box / unique /
+        # building ZIPs), bound to their borough county plus NYC.
+        for zip5, borough in sorted(NYC_USPS_ONLY_ZIPS.items()):
+            if zip5 in emitted_zips:
+                continue
+            yield from _county_stack(zip5, borough)
+            yield _city_row(zip5, NYC_CITY_NAME)
+            emitted_zips.add(zip5)
+
+        # Pass 3: city BoundaryRows for the other NY_CITIES. Also emit
+        # state + county (+ MCTD) for any city ZIP missed by the Census
+        # pass so we never regress city coverage. NYC is fully handled
+        # by passes 1-2.
         for city_name, (city_county, _city_rate, zips) in NY_CITIES.items():
-            mctd_applies = city_county in NY_MCTD_COUNTIES
+            if city_name == NYC_CITY_NAME:
+                continue
             for zip5 in zips:
                 if zip5 not in emitted_zips:
-                    yield BoundaryRow(
-                        authority_name=self.state_name,
-                        authority_type="state",
-                        zip5=zip5,
-                        zip4_low=None,
-                        zip4_high=None,
-                    )
-                    yield BoundaryRow(
-                        authority_name=city_county,
-                        authority_type="county",
-                        zip5=zip5,
-                        zip4_low=None,
-                        zip4_high=None,
-                    )
-                    if mctd_applies:
-                        yield BoundaryRow(
-                            authority_name=NY_MCTD_DISTRICT_NAME,
-                            authority_type="district",
-                            zip5=zip5,
-                            zip4_low=None,
-                            zip4_high=None,
-                        )
+                    yield from _county_stack(zip5, city_county)
                     emitted_zips.add(zip5)
-                yield BoundaryRow(
-                    authority_name=city_name,
-                    authority_type="city",
-                    zip5=zip5,
-                    zip4_low=None,
-                    zip4_high=None,
-                )
+                yield _city_row(zip5, city_name)
 
     def taxability_for(self, item_category: str, effective_date: dt.date) -> TaxabilityRule | None:
         del effective_date

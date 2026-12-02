@@ -2181,6 +2181,40 @@ DOR_GRID: list[tuple[str, str, str, str, str, str, str]] = [
         "the four tax-imposing cities, so it's at the county rate). daily-audit "
         "2026-07-18; fails under -m liveapi until prod NY data reload",
     ),
+    # NYC coverage regression pins (2026-12-02): NYC's 4.5% city tax was
+    # bound only to a hand list of ZIPs, so Census ZIPs missing from it
+    # (11424 Kew Gardens, 11430 JFK) returned state + MCTD = 4.375%, and
+    # USPS-only PO-box ZIPs (10008) had no binding at all.
+    (
+        "NY",
+        "New York City (Queens, Kew Gardens)",
+        "11424",
+        "0001",
+        "8.875",
+        "0.05",
+        "NY DTF Pub 718 (Queens County borough). 2026-12-02 NYC coverage fix; "
+        "fails under -m liveapi until prod NY data reload",
+    ),
+    (
+        "NY",
+        "New York City (Queens, JFK)",
+        "11430",
+        "0001",
+        "8.875",
+        "0.05",
+        "NY DTF Pub 718 (Queens County borough). 2026-12-02 NYC coverage fix; "
+        "fails under -m liveapi until prod NY data reload",
+    ),
+    (
+        "NY",
+        "New York City (Manhattan PO boxes)",
+        "10008",
+        "0001",
+        "8.875",
+        "0.05",
+        "NY DTF Pub 718 (New York County; USPS PO-box ZIP absent from Census ZCTA). "
+        "2026-12-02 NYC coverage fix; fails under -m liveapi until prod NY data reload",
+    ),
     # Texas -- Texas Comptroller of Public Accounts "City Sales and Use
     # Tax Rates" + transit-authority publications (verified 2026-05-04).
     # Almost every major TX city lands at the 8.25% local cap; Arlington

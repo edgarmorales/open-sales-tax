@@ -35,10 +35,20 @@ themselves counties (Bronx County, Kings County [Brooklyn], New
 York County [Manhattan], Queens County, Richmond County [Staten
 Island]). All five share the same combined rate (8.875%) because
 the city tax (4.5%) and MCTD (0.375%) are uniform across the
-city. To keep the rate math clean we ship ONE city entry "New
-York City" with county "New York County" (Manhattan); the ZIP
-list covers all five boroughs. Borough-specific identification
-is a future enhancement.
+city. To keep the rate math clean we ship ONE city authority "New
+York City". Its ZIP coverage is NOT the hand list in
+:data:`NY_CITIES`: the boundary loader binds the city to every ZIP
+whose county is one of :data:`NYC_BOROUGH_COUNTIES`, using the
+ZIP's real borough county (so a Queens ZIP reports Queens County,
+not New York County), plus the USPS-only ZIPs in
+:data:`NYC_USPS_ONLY_ZIPS` that Census ZCTA does not track.
+
+History: until 2026-12 the city was bound only to the hand list,
+which missed 31 Census ZIPs (e.g. 11424 Kew Gardens, 10199, 11430
+JFK) and every PO-box / unique ZIP. Those ZIPs returned state +
+MCTD only (4.375%) -- undercollecting the 4.5% city tax. The hand
+list also forced every NYC ZIP onto "New York County", so Queens,
+Brooklyn, Bronx and Staten Island ZIPs reported the wrong county.
 
 Cities seeded (top 30 by population; combined rates verified
 against NY DTF Pub 718 on 2026-05-04):
@@ -137,6 +147,167 @@ NY_MCTD_COUNTIES: frozenset[str] = frozenset(
         "Putnam County",
     }
 )
+
+# The five NYC boroughs. Each is its own county with a 0% county
+# portion; the 4.5% NYC city tax applies uniformly across all five.
+# Any ZIP bound to one of these counties is inside New York City.
+NYC_BOROUGH_COUNTIES: frozenset[str] = frozenset(
+    {
+        "Bronx County",
+        "Kings County",  # Brooklyn
+        "New York County",  # Manhattan
+        "Queens County",
+        "Richmond County",  # Staten Island
+    }
+)
+
+NYC_CITY_NAME = "New York City"
+
+# NYC ZIPs that Census ZCTA does not track (PO-box, unique-business
+# and building ZIPs with no street delivery), mapped to their borough
+# county. Without these the loader has no binding at all for the ZIP.
+# Source: USPS ZIP database as packaged by the ``zipcodes`` project
+# (zips.json, retrieved 2026-12-01), filtered to the five borough
+# counties and to ZIPs absent from
+# :data:`opensalestax.data.zip_county.ZIP_COUNTY`. Retired ZIPs are
+# kept: they are unambiguously in their borough and cost nothing.
+#
+# Deliberately EXCLUDED: 11002 (Floral Park PO boxes). The source
+# lists it as Queens, but the Floral Park post office that holds the
+# boxes is in the Village of Floral Park, Nassau County (8.625%).
+# Binding it to NYC could overcollect; leave it unbound until a
+# maintainer confirms the box location.
+NYC_USPS_ONLY_ZIPS: dict[str, str] = {
+    # New York County
+    "10008": "New York County",  # New York, PO box
+    "10015": "New York County",  # New York, standard, retired
+    "10041": "New York County",  # New York, standard
+    "10043": "New York County",  # New York, unique
+    "10045": "New York County",  # New York, standard
+    "10046": "New York County",  # New York, unique, retired
+    "10047": "New York County",  # New York, unique, retired
+    "10048": "New York County",  # New York, standard, retired
+    "10055": "New York County",  # New York, standard
+    "10060": "New York County",  # New York, standard
+    "10072": "New York County",  # New York, unique, retired
+    "10079": "New York County",  # New York, unique, retired
+    "10080": "New York County",  # New York, unique
+    "10081": "New York County",  # New York, unique
+    "10082": "New York County",  # New York, unique, retired
+    "10087": "New York County",  # New York, unique
+    "10090": "New York County",  # New York, standard
+    "10094": "New York County",  # New York, unique, retired
+    "10095": "New York County",  # New York, standard, retired
+    "10096": "New York County",  # New York, unique, retired
+    "10098": "New York County",  # New York, standard, retired
+    "10099": "New York County",  # New York, standard, retired
+    "10101": "New York County",  # New York, PO box
+    "10102": "New York County",  # New York, unique
+    "10104": "New York County",  # New York, standard
+    "10105": "New York County",  # New York, standard
+    "10106": "New York County",  # New York, standard
+    "10107": "New York County",  # New York, standard
+    "10108": "New York County",  # New York, PO box
+    "10109": "New York County",  # New York, unique
+    "10113": "New York County",  # New York, PO box
+    "10114": "New York County",  # New York, unique
+    "10116": "New York County",  # New York, PO box
+    "10117": "New York County",  # New York, unique
+    "10118": "New York County",  # New York, standard
+    "10120": "New York County",  # New York, standard
+    "10121": "New York County",  # New York, standard
+    "10122": "New York County",  # New York, standard
+    "10123": "New York County",  # New York, standard
+    "10124": "New York County",  # New York, unique
+    "10125": "New York County",  # New York, unique
+    "10126": "New York County",  # New York, unique
+    "10129": "New York County",  # New York, PO box
+    "10130": "New York County",  # New York, unique
+    "10131": "New York County",  # New York, unique
+    "10132": "New York County",  # New York, unique
+    "10133": "New York County",  # New York, unique
+    "10138": "New York County",  # New York, unique
+    "10149": "New York County",  # New York, unique, retired
+    "10150": "New York County",  # New York, PO box
+    "10151": "New York County",  # New York, standard
+    "10155": "New York County",  # New York, standard
+    "10156": "New York County",  # New York, PO box
+    "10157": "New York County",  # New York, unique
+    "10158": "New York County",  # New York, standard
+    "10159": "New York County",  # New York, PO box
+    "10160": "New York County",  # New York, unique
+    "10161": "New York County",  # New York, standard, retired
+    "10163": "New York County",  # New York, PO box
+    "10164": "New York County",  # New York, unique
+    "10166": "New York County",  # New York, standard
+    "10175": "New York County",  # New York, standard
+    "10176": "New York County",  # New York, standard
+    "10178": "New York County",  # New York, standard
+    "10179": "New York County",  # New York, unique
+    "10184": "New York County",  # New York, unique, retired
+    "10185": "New York County",  # New York, PO box
+    "10196": "New York County",  # New York, unique, retired
+    "10197": "New York County",  # New York, unique, retired
+    "10203": "New York County",  # New York, unique
+    "10211": "New York County",  # New York, unique
+    "10212": "New York County",  # New York, unique
+    "10213": "New York County",  # New York, unique
+    "10242": "New York County",  # New York, PO box
+    "10249": "New York County",  # New York, PO box
+    "10256": "New York County",  # New York, unique
+    "10257": "New York County",  # New York, unique, retired
+    "10258": "New York County",  # New York, unique
+    "10259": "New York County",  # New York, unique
+    "10260": "New York County",  # New York, standard
+    "10261": "New York County",  # New York, unique
+    "10265": "New York County",  # New York, standard
+    "10268": "New York County",  # New York, PO box
+    "10269": "New York County",  # New York, unique
+    "10270": "New York County",  # New York, standard
+    "10272": "New York County",  # New York, PO box
+    "10273": "New York County",  # New York, unique
+    "10274": "New York County",  # New York, PO box
+    "10275": "New York County",  # New York, unique
+    "10276": "New York County",  # New York, PO box
+    "10277": "New York County",  # New York, unique
+    "10281": "New York County",  # New York, standard
+    "10285": "New York County",  # New York, unique
+    "10286": "New York County",  # New York, unique
+    "10292": "New York County",  # New York, unique, retired
+    # Bronx County
+    "10499": "Bronx County",  # Bronx, unique, retired
+    # Kings County
+    "11202": "Kings County",  # Brooklyn, PO box
+    "11240": "Kings County",  # Brooklyn, standard, retired
+    "11241": "Kings County",  # Brooklyn, standard
+    "11242": "Kings County",  # Brooklyn, standard
+    "11243": "Kings County",  # Brooklyn, standard
+    "11244": "Kings County",  # Brooklyn, unique, retired
+    "11245": "Kings County",  # Brooklyn, unique
+    "11247": "Kings County",  # Brooklyn, PO box
+    "11248": "Kings County",  # Brooklyn, unique, retired
+    "11251": "Kings County",  # Brooklyn, unique
+    "11252": "Kings County",  # Brooklyn, standard
+    "11254": "Kings County",  # Brooklyn, unique, retired
+    "11255": "Kings County",  # Brooklyn, unique, retired
+    "11256": "Kings County",  # Brooklyn, standard
+    "11425": "Kings County",  # Jamaica, unique
+    # Queens County
+    "11120": "Queens County",  # Long Island City, unique
+    "11351": "Queens County",  # Flushing, standard
+    "11352": "Queens County",  # Flushing, PO box
+    "11380": "Queens County",  # Elmhurst, PO box
+    "11381": "Queens County",  # Flushing, unique
+    "11386": "Queens County",  # Ridgewood, PO box
+    "11390": "Queens County",  # Flushing, unique, retired
+    "11405": "Queens County",  # Jamaica, unique
+    "11431": "Queens County",  # Jamaica, PO box
+    "11499": "Queens County",  # Jamaica, unique
+    "11690": "Queens County",  # Far Rockaway, PO box
+    "11695": "Queens County",  # Far Rockaway, PO box
+    # Richmond County
+    "10313": "Richmond County",  # Staten Island, PO box
+}
 
 # Per-county portion (NOT including the 4% state rate or the 0.375%
 # MCTD surcharge). Source: NY DTF Publication 718 (effective March 1,
@@ -248,11 +419,12 @@ NY_COUNTY_RATE_PCT: dict[str, Decimal] = {
 #   centroid. NYC's tuple covers all five boroughs.
 NY_CITIES: dict[str, tuple[str, Decimal, tuple[str, ...]]] = {
     # ---- New York City -- 8.875% (4 + 4.5 + 0.375 MCTD; 0% county) ----
-    # All 5 boroughs share the combined rate. The county is shown as
-    # New York County (Manhattan) for the consolidated entry; ZIPs
-    # cover Manhattan (100xx, 101xx, 102xx), Bronx (104xx),
-    # Brooklyn (112xx), Queens (110xx, 111xx, 113xx, 114xx, 116xx),
-    # and Staten Island (103xx).
+    # All 5 boroughs share the combined rate. "New York County" here
+    # is only the city RateRow's parent label. The ZIP tuple below is
+    # a hand-verified SAMPLE kept as a regression check; it is not the
+    # city's coverage. The boundary loader binds NYC to every ZIP in
+    # NYC_BOROUGH_COUNTIES (with the ZIP's real borough county) plus
+    # NYC_USPS_ONLY_ZIPS -- see new_york.NewYork.parse_boundaries.
     "New York City": (
         "New York County",
         Decimal("4.500"),
@@ -688,4 +860,7 @@ __all__ = [
     "NY_MCTD_COUNTIES",
     "NY_COUNTY_RATE_PCT",
     "NY_CITIES",
+    "NYC_BOROUGH_COUNTIES",
+    "NYC_CITY_NAME",
+    "NYC_USPS_ONLY_ZIPS",
 ]
